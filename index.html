@@ -72,7 +72,7 @@ const DRIVE_PARENT_KEY = 'cle_drive_parent_folder';
 const DRIVE_TOKEN_KEY  = 'cle_drive_token_v2'; // bumped: scope changed from drive.file → drive
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
 
-const APP_VERSION = 'v0.34';
+const APP_VERSION = 'v0.35';
 
 // ============================================================
 // NY CLE RULES (experienced attorneys, per NYSBA)
@@ -83,13 +83,14 @@ const TOTAL_CREDITS_REQUIRED = 24;
 const CARRYOVER_TOTAL_MAX = 6;
 
 const CATEGORIES = [
-    { id: 'ethics',                          label: 'Ethics & Professionalism',                                 required: 4, carryCap: 4 },
-    { id: 'diversity',                       label: 'Diversity, Inclusion & Elimination of Bias',                required: 1, carryCap: 1 },
-    { id: 'cybersecurity_general',           label: 'Cybersecurity, Privacy & Data Protection — General',        required: 1, carryCap: 1 },
-    { id: 'cybersecurity_ethics',            label: 'Cybersecurity, Privacy & Data Protection — Ethics',         required: 0, carryCap: 4, countsToward: 'ethics', countsTowardCap: 3, note: 'Up to 3 credits count toward the Ethics requirement.' },
-    { id: 'skills',                          label: 'Skills',                                                    required: 0, carryCap: 6 },
-    { id: 'law_practice_management',         label: 'Law Practice Management',                                   required: 0, carryCap: 6 },
-    { id: 'areas_of_professional_practice',  label: 'Areas of Professional Practice',                            required: 0, carryCap: 6 }
+    // carryCap removed per-category — NYSBA's confirmed rule is just 6 total, no sub-caps.
+    { id: 'ethics',                          label: 'Ethics & Professionalism',                                 required: 4 },
+    { id: 'diversity',                       label: 'Diversity, Inclusion & Elimination of Bias',                required: 1 },
+    { id: 'cybersecurity_general',           label: 'Cybersecurity, Privacy & Data Protection — General',        required: 1 },
+    { id: 'cybersecurity_ethics',            label: 'Cybersecurity, Privacy & Data Protection — Ethics',         required: 0, countsToward: 'ethics', countsTowardCap: 3, note: 'Up to 3 credits count toward the Ethics requirement.' },
+    { id: 'skills',                          label: 'Skills',                                                    required: 0 },
+    { id: 'law_practice_management',         label: 'Law Practice Management',                                   required: 0 },
+    { id: 'areas_of_professional_practice',  label: 'Areas of Professional Practice',                            required: 0 }
 ];
 const CATEGORY_BY_ID = Object.fromEntries(CATEGORIES.map(c => [c.id, c]));
 
@@ -236,9 +237,8 @@ function validateCarryOut(cycle, entries, allocation) {
     const cycleCats = getCategoriesForCycle(cycle);
     const catById = Object.fromEntries(cycleCats.map(c => [c.id, c]));
     for (const [id, amount] of Object.entries(allocation)) {
-        const cap = catById[id]?.carryCap ?? 6;
         const label = catById[id]?.label || CATEGORY_BY_ID[id]?.label || id;
-        if (amount > cap) errs.push(`${label}: carry-over ${amount} exceeds cap of ${cap}.`);
+        // No per-category caps in NY rules — only the total 6 cap, already checked above.
         const s = summary.categoryStatus[id];
         const surplus = s ? Math.max(0, s.applied - s.required) : 0;
         if (amount > surplus) errs.push(`${label}: carry-over ${amount} exceeds this category's surplus (${surplus}).`);
@@ -2991,7 +2991,7 @@ function CarryInEditor({ cycle, onSave, onClose }) {
     const totalApplied = Object.values(carryInApplied).reduce((a, b) => a + Number(b || 0), 0);
     const errs = [];
     // "Available" is the full pool from the prior cycle — uncapped. "Applied this cycle" is
-    // what actually counts, and that's where the NY 6-credit (+ per-category) caps bind.
+    // what actually counts, and NY's confirmed rule is just 6 total (no per-category sub-caps).
     if (totalApplied > CARRYOVER_TOTAL_MAX) {
         errs.push(`Total "Applied this cycle" (${totalApplied}) exceeds NY's ${CARRYOVER_TOTAL_MAX}-credit carry-over cap.`);
     }
@@ -2999,10 +2999,6 @@ function CarryInEditor({ cycle, onSave, onClose }) {
         const a = carryInApplied[cat.id] || 0;
         const c = carryIn[cat.id] || 0;
         if (a > c) errs.push(`${cat.label}: applied (${a}) > available (${c}).`);
-        // Per-category caps for mandatory categories (ethics 4, D&I 1, cyber-general 1).
-        if (cat.required > 0 && cat.carryCap !== undefined && a > cat.carryCap) {
-            errs.push(`${cat.label}: applied (${a}) exceeds NY per-category carry cap of ${cat.carryCap}.`);
-        }
     }
 
     return (
@@ -3073,8 +3069,8 @@ function CarryOutPlanner({ cycle, entries, cycles, onApply, onClose, onAddCycle 
     // Per-category caps from NYSBA: only the mandatory categories have explicit per-category caps.
     // Other categories are bounded only by the 6-credit total. We display 6 for those, with a note.
     function displayedCap(cat) {
-        // Mandatory categories have explicit caps; for non-mandatory, the only cap is the total.
-        return cat.required > 0 ? cat.carryCap : CARRYOVER_TOTAL_MAX;
+        // No verified per-category caps in NY rules — only the total 6 cap.
+        return CARRYOVER_TOTAL_MAX;
     }
 
     const carryableBudget = Math.min(summary.totalSurplus, CARRYOVER_TOTAL_MAX);
@@ -3091,7 +3087,6 @@ function CarryOutPlanner({ cycle, entries, cycles, onApply, onClose, onAddCycle 
                 <div className="font-medium text-indigo-900">You can carry up to <strong>{fmt(carryableBudget)}</strong> credit{carryableBudget === 1 ? '' : 's'} forward.</div>
                 <div className="text-xs text-indigo-700/80 mt-1">
                     Bounded by your cycle surplus ({fmt(summary.totalSurplus)}) and NY's {CARRYOVER_TOTAL_MAX}-credit max — whichever is lower.
-                    Per-category caps (ethics 4, D&amp;I 1, cyber-general 1) apply within that.
                 </div>
             </div>
             <table className="w-full text-sm border rounded">
@@ -3128,8 +3123,7 @@ function CarryOutPlanner({ cycle, entries, cycles, onApply, onClose, onAddCycle 
                 </tfoot>
             </table>
             <p className="text-xs text-slate-500">
-                Per NY rules, ethics carries up to 4, D&amp;I up to 1, cybersecurity-general up to 1.
-                Other categories are only bounded by the 6-credit total. The total above is what counts.
+                NY caps total carry-over at {CARRYOVER_TOTAL_MAX} credits across all categories. The total above is what counts.
             </p>
 
             {/* Only show the cycle picker if there's ambiguity (more than one candidate "next" cycle). */}
