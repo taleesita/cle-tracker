@@ -72,7 +72,7 @@ const DRIVE_PARENT_KEY = 'cle_drive_parent_folder';
 const DRIVE_TOKEN_KEY  = 'cle_drive_token_v2'; // bumped: scope changed from drive.file → drive
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
 
-const APP_VERSION = 'v0.35';
+const APP_VERSION = 'v0.36';
 
 // ============================================================
 // NY CLE RULES (experienced attorneys, per NYSBA)
@@ -2982,16 +2982,20 @@ function Field({ label, children, full }) {
 // ============================================================
 // CARRY-IN / CARRY-OUT
 // ============================================================
-function CarryInEditor({ cycle, onSave, onClose }) {
+function CarryInEditor({ cycle, entries = [], onSave, onClose }) {
     const [carryIn, setCarryIn] = useState({ ...(cycle.carryIn || {}) });
     const [carryInApplied, setCarryInApplied] = useState({ ...(cycle.carryInApplied || {}) });
     const cycleCats = getCategoriesForCycle(cycle);
     const catById = Object.fromEntries(cycleCats.map(c => [c.id, c]));
+
+    // Earned per category in this cycle so far (status === counted entries).
+    const earnedByCat = useMemo(() => earnedByCategory(entries, cycle.id), [entries, cycle.id]);
+
     const totalIn = Object.values(carryIn).reduce((a, b) => a + Number(b || 0), 0);
     const totalApplied = Object.values(carryInApplied).reduce((a, b) => a + Number(b || 0), 0);
+    const totalRequired = cycleCats.reduce((a, c) => a + (c.required || 0), 0);
+    const totalEarned = Object.values(earnedByCat).reduce((a, v) => a + Number(v || 0), 0);
     const errs = [];
-    // "Available" is the full pool from the prior cycle — uncapped. "Applied this cycle" is
-    // what actually counts, and NY's confirmed rule is just 6 total (no per-category sub-caps).
     if (totalApplied > CARRYOVER_TOTAL_MAX) {
         errs.push(`Total "Applied this cycle" (${totalApplied}) exceeds NY's ${CARRYOVER_TOTAL_MAX}-credit carry-over cap.`);
     }
@@ -3005,35 +3009,55 @@ function CarryInEditor({ cycle, onSave, onClose }) {
         <div className="p-6 space-y-3">
             <h2 className="text-xl font-bold">Carry-in for {cycle.label || cycle.startDate}</h2>
             <p className="text-sm text-slate-600">
-                <strong>Available</strong> = pool of credits from the previous cycle's surplus (whatever you had).{' '}
-                <strong>Applied this cycle</strong> = how much of that pool you actually use — capped at {CARRYOVER_TOTAL_MAX} total across all categories (plus per-category caps for mandatory categories).
+                <strong>Available</strong> = pool of credits from the previous cycle's surplus.{' '}
+                <strong>Applied this cycle</strong> = how much you actually use — capped at {CARRYOVER_TOTAL_MAX} total.{' '}
+                <strong>Required</strong> and <strong>Earned so far</strong> are shown for reference so you can see where you still need credits.
             </p>
             <table className="w-full text-sm border rounded">
                 <thead className="bg-slate-50">
                     <tr>
                         <th className="text-left p-2">Category</th>
+                        <th className="text-right p-2">Required</th>
+                        <th className="text-right p-2">Earned so far</th>
                         <th className="text-right p-2">Available</th>
                         <th className="text-right p-2">Applied this cycle</th>
                     </tr>
                 </thead>
                 <tbody>
-                    {cycleCats.map(cat => (
-                        <tr key={cat.id} className="border-t">
-                            <td className="p-2">{cat.label}</td>
-                            <td className="p-2 text-right">
-                                <input type="number" step="0.5" min="0" className="border rounded p-1 w-20 text-right num" value={carryIn[cat.id] || 0}
-                                    onChange={(e) => setCarryIn(m => ({ ...m, [cat.id]: Math.max(0, Number(e.target.value) || 0) }))} />
-                            </td>
-                            <td className="p-2 text-right">
-                                <input type="number" step="0.5" min="0" className="border rounded p-1 w-20 text-right num" value={carryInApplied[cat.id] || 0}
-                                    onChange={(e) => setCarryInApplied(m => ({ ...m, [cat.id]: Math.max(0, Number(e.target.value) || 0) }))} />
-                            </td>
-                        </tr>
-                    ))}
+                    {cycleCats.map(cat => {
+                        const req = cat.required || 0;
+                        const earned = earnedByCat[cat.id] || 0;
+                        const applied = carryInApplied[cat.id] || 0;
+                        // "Shortfall" = amount of carry-in you'd need in this category to hit the per-cat required.
+                        const stillNeeded = Math.max(0, req - earned - applied);
+                        const metColor = req > 0 && (earned + applied) >= req ? 'text-emerald-700' : (req > 0 ? 'text-amber-700' : 'text-slate-500');
+                        return (
+                            <tr key={cat.id} className="border-t">
+                                <td className="p-2">
+                                    <div>{cat.label}</div>
+                                    {req > 0 && stillNeeded > 0 && (
+                                        <div className="text-[11px] text-amber-700">need {fmt(stillNeeded)} more to hit required</div>
+                                    )}
+                                </td>
+                                <td className={`p-2 text-right num ${req > 0 ? 'font-medium' : 'text-slate-400'}`}>{req || '—'}</td>
+                                <td className={`p-2 text-right num ${metColor}`}>{fmt(earned)}</td>
+                                <td className="p-2 text-right">
+                                    <input type="number" step="0.5" min="0" className="border rounded p-1 w-20 text-right num" value={carryIn[cat.id] || 0}
+                                        onChange={(e) => setCarryIn(m => ({ ...m, [cat.id]: Math.max(0, Number(e.target.value) || 0) }))} />
+                                </td>
+                                <td className="p-2 text-right">
+                                    <input type="number" step="0.5" min="0" className="border rounded p-1 w-20 text-right num" value={carryInApplied[cat.id] || 0}
+                                        onChange={(e) => setCarryInApplied(m => ({ ...m, [cat.id]: Math.max(0, Number(e.target.value) || 0) }))} />
+                                </td>
+                            </tr>
+                        );
+                    })}
                 </tbody>
                 <tfoot>
                     <tr className="border-t font-semibold bg-slate-50">
                         <td className="p-2">Total</td>
+                        <td className="p-2 text-right num">{fmt(totalRequired)}</td>
+                        <td className="p-2 text-right num">{fmt(totalEarned)}</td>
                         <td className="p-2 text-right num">{fmt(totalIn)}</td>
                         <td className={`p-2 text-right num ${totalApplied > CARRYOVER_TOTAL_MAX ? 'text-amber-700' : ''}`}>{fmt(totalApplied)} / {CARRYOVER_TOTAL_MAX}</td>
                     </tr>
@@ -3948,7 +3972,7 @@ function App({ user, db, onSignOut }) {
             <Modal open={!!carryInCycleId} onClose={() => setCarryInCycleId(null)}>
                 {(() => {
                     const c = state.cycles.find(x => x.id === carryInCycleId);
-                    return c && <CarryInEditor cycle={c} onSave={saveCarryIn} onClose={() => setCarryInCycleId(null)} />;
+                    return c && <CarryInEditor cycle={c} entries={state.entries} onSave={saveCarryIn} onClose={() => setCarryInCycleId(null)} />;
                 })()}
             </Modal>
 
